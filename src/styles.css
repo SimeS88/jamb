@@ -899,7 +899,7 @@ button.cell.announceable:hover { background: var(--red); color: #fff; border-sty
 }
 :root[data-xmas] .pip:not(.empty) { background: radial-gradient(circle at 35% 30%, #e0544d 0%, var(--pip) 70%); }
 
-.snowfall {
+.snowfall, .frost, .frost-haze {
   position: fixed;
   inset: 0;
   width: 100vw;
@@ -972,21 +972,21 @@ button.cell.announceable:hover { background: var(--red); color: #fff; border-sty
   pointer-events: none;
 }
 
-/* held dice are wrapped like a present */
+/* held dice: a soft wrapping-paper tint with a thin translucent ribbon,
+   so the pips stay as clear as on an unheld die */
 :root[data-xmas] .die.held,
 :root[data-xmas] .mini-die.held {
   position: relative;
   overflow: visible;
   background:
-    linear-gradient(90deg, transparent 44%, var(--xmas-gold) 44% 56%, transparent 56%),
-    linear-gradient(0deg, transparent 44%, var(--xmas-gold) 44% 56%, transparent 56%),
-    linear-gradient(160deg, #2f8a58 0%, #1f6b45 100%);
-  border-color: #17533a;
+    linear-gradient(90deg, transparent 46%, rgba(201, 150, 40, 0.28) 46% 54%, transparent 54%),
+    linear-gradient(0deg, transparent 46%, rgba(201, 150, 40, 0.28) 46% 54%, transparent 54%),
+    linear-gradient(160deg, #fffaf0 0%, #f6ead2 100%);
+  border-color: var(--brass-dark);
 }
 :root[data-xmas] .die.held .pip:not(.empty),
 :root[data-xmas] .mini-die.held .pip:not(.empty) {
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 0 0 1.5px rgba(255, 250, 240, 0.9);
 }
 :root[data-xmas] .die.held::after {
   content: '🎀';
@@ -1047,4 +1047,22 @@ button.cell.announceable:hover { background: var(--red); color: #fff; border-sty
 @media (max-width: 520px) {
   .bulb { width: 6px; height: 9px; }
   :root[data-xmas] .die.held::after { font-size: 0.95rem; top: -0.7rem; }
+}
+
+/* frosted window: ice ferns (canvas) plus a soft misted rim on the glass */
+.frost { z-index: 4; opacity: 0.9; }
+.frost-haze {
+  z-index: 3;
+  background:
+    radial-gradient(circle at 0 0, rgba(235, 244, 255, 0.34), transparent 24vmin),
+    radial-gradient(circle at 100% 0, rgba(235, 244, 255, 0.34), transparent 24vmin),
+    radial-gradient(circle at 0 100%, rgba(235, 244, 255, 0.34), transparent 24vmin),
+    radial-gradient(circle at 100% 100%, rgba(235, 244, 255, 0.34), transparent 24vmin),
+    linear-gradient(90deg, rgba(235, 244, 255, 0.16), transparent 4vmin, transparent calc(100% - 4vmin), rgba(235, 244, 255, 0.16)),
+    linear-gradient(180deg, rgba(235, 244, 255, 0.16), transparent 4vmin, transparent calc(100% - 4vmin), rgba(235, 244, 255, 0.16));
+  /* frosted glass: blur what's behind the rim, leave the middle sharp */
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
+  -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, transparent 88%, #000 100%);
+  mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, transparent 88%, #000 100%);
 }

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from './i18n'
+import { startFrost, startSnow } from './snow'
 
 /** Christmas season: 20 November – 6 January (Sveta tri kralja). */
 function inSeason(d = new Date()): boolean {
@@ -28,7 +29,7 @@ export function ChristmasProvider({ children }: { children: ReactNode }) {
   const [on, setOnState] = useState(initialOn)
 
   useEffect(() => {
-    if (on) document.documentElement.dataset.xmas = '' 
+    if (on) document.documentElement.dataset.xmas = ''
     else delete document.documentElement.dataset.xmas
   }, [on])
 
@@ -41,6 +42,7 @@ export function ChristmasProvider({ children }: { children: ReactNode }) {
     <XmasContext.Provider value={{ on, setOn }}>
       {children}
       {on && <Snowfall />}
+      {on && <Frost />}
       {on && <FestiveBurst />}
     </XmasContext.Provider>
   )
@@ -58,72 +60,29 @@ export function celebrateJamb() {
 const reducedMotion = () =>
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
-/** Light canvas snowfall behind the page; pauses while the tab is hidden. */
+/** Snowfall behind the page, settling into drifts on the panels' top edges. */
 function Snowfall() {
   const ref = useRef<HTMLCanvasElement>(null)
-
   useEffect(() => {
-    const canvas = ref.current
-    if (!canvas || reducedMotion()) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    let w = 0
-    let h = 0
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const resize = () => {
-      w = window.innerWidth
-      h = window.innerHeight
-      canvas.width = w * dpr
-      canvas.height = h * dpr
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    }
-    resize()
-
-    const count = Math.round(Math.min(90, (w * h) / 14000))
-    const flakes = Array.from({ length: count }, () => ({
-      x: Math.random() * w,
-      y: Math.random() * h,
-      r: 1 + Math.random() * 2.6,
-      vy: 0.3 + Math.random() * 0.9,
-      phase: Math.random() * Math.PI * 2,
-      sway: 0.3 + Math.random() * 0.7,
-    }))
-
-    let raf = 0
-    let t = 0
-    const tick = () => {
-      t += 0.01
-      ctx.clearRect(0, 0, w, h)
-      ctx.fillStyle = 'rgba(255,255,255,0.85)'
-      for (const f of flakes) {
-        f.y += f.vy
-        f.x += Math.sin(t * 2 + f.phase) * f.sway * 0.4
-        if (f.y > h + 4) { f.y = -4; f.x = Math.random() * w }
-        if (f.x > w + 4) f.x = -4
-        if (f.x < -4) f.x = w + 4
-        ctx.beginPath()
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2)
-        ctx.fill()
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-
-    const onVis = () => {
-      cancelAnimationFrame(raf)
-      if (!document.hidden) raf = requestAnimationFrame(tick)
-    }
-    window.addEventListener('resize', resize)
-    document.addEventListener('visibilitychange', onVis)
-    return () => {
-      cancelAnimationFrame(raf)
-      window.removeEventListener('resize', resize)
-      document.removeEventListener('visibilitychange', onVis)
-    }
+    if (!ref.current || reducedMotion()) return
+    return startSnow(ref.current)
   }, [])
-
   return <canvas ref={ref} className="snowfall" aria-hidden="true" />
+}
+
+/** Frosted window glass: ice ferns at the screen's edges and corners. */
+function Frost() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (!ref.current) return
+    return startFrost(ref.current, !reducedMotion())
+  }, [])
+  return (
+    <>
+      <div className="frost-haze" aria-hidden="true" />
+      <canvas ref={ref} className="frost" aria-hidden="true" />
+    </>
+  )
 }
 
 const BURST_ITEMS = ['🎁', '⭐', '❄️', '🔔', '🎄', '🍬', '❄️', '⭐', '🎁', '❄️', '🔔', '⭐']
