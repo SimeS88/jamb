@@ -15,6 +15,8 @@ const PILE_TARGETS = [
 ].join(',')
 
 const BIN = 3 // px per height bin of a drift
+const MELT = 0.007 // share of a drift's depth that melts every 1/3 s
+const REST = 1.8 // seconds a landed flake stays visible on top
 
 interface Flake {
   x: number
@@ -135,6 +137,7 @@ export function startSnow(canvas: HTMLCanvasElement): () => void {
   const piles = new WeakMap<Element, Pile>()
   let targets: { el: Element; rect: DOMRect; pile: Pile }[] = []
   let frame = 0
+  const resting: { el: Element; x: number; flake: Flake; born: number }[] = []
 
   const pileFor = (el: Element, width: number): Pile => {
     const bins = Math.max(2, Math.ceil(width / BIN) + 1)
@@ -178,21 +181,21 @@ export function startSnow(canvas: HTMLCanvasElement): () => void {
     const n = pile.h.length
     const i = Math.max(0, Math.min(n - 1, Math.round(x / BIN)))
     if (capAt(pile, i, maxDrift()) <= 0) return
-    // a flake (and the powder it knocks loose) spreads over a few bins
-    const spread = [0.03, 0.07, 0.12, 0.17, 0.22, 0.17, 0.12, 0.07, 0.03]
-    for (let o = -4; o <= 4; o++) {
+    // each flake leaves its own small, visible bump where it lands
+    const spread = [0.12, 0.24, 0.28, 0.24, 0.12]
+    for (let o = -2; o <= 2; o++) {
       const j = i + o
       if (j < 0 || j >= n) continue
-      pile.h[j] = Math.min(capAt(pile, j, maxDrift()), pile.h[j] + amount * spread[o + 4])
+      pile.h[j] = Math.min(capAt(pile, j, maxDrift()), pile.h[j] + amount * spread[o + 2])
     }
-    // powder slumps: anything steeper than ~16° slides to the neighbours,
-    // which keeps drifts soft and rounded instead of spiky
-    for (let pass = 0; pass < 4; pass++) {
-      for (let j = Math.max(1, i - 12); j < Math.min(n - 1, i + 13); j++) {
+    // powder slumps only where it gets steep (~25°), so fresh bumps stay
+    // visible but the drift never turns spiky
+    for (let pass = 0; pass < 2; pass++) {
+      for (let j = Math.max(1, i - 6); j < Math.min(n - 1, i + 7); j++) {
         for (const k of [j - 1, j + 1]) {
           const diff = pile.h[j] - pile.h[k]
-          if (diff > 0.85) {
-            const move = (diff - 0.85) / 2
+          if (diff > 1.4) {
+            const move = (diff - 1.4) / 2
             const room = capAt(pile, k, maxDrift()) - pile.h[k]
             const m = Math.max(0, Math.min(move, room))
             pile.h[j] -= m
@@ -221,10 +224,10 @@ export function startSnow(canvas: HTMLCanvasElement): () => void {
     for (let i = 0; i < n; i++) {
       let acc = 0
       let wsum = 0
-      for (let o = -3; o <= 3; o++) {
+      for (let o = -1; o <= 1; o++) {
         const v = hs[i + o]
         if (v === undefined) continue
-        const wt = 4 - Math.abs(o)
+        const wt = 2 - Math.abs(o)
         acc += v * wt
         wsum += wt
       }
@@ -272,11 +275,19 @@ export function startSnow(canvas: HTMLCanvasElement): () => void {
 
     ctx.clearRect(0, 0, w, h)
 
-    // slow melt so drifts settle at a steady depth instead of growing forever
+    // always melting a little: deeper snow melts faster, so the drift
+    // settles where melting balances the snowfall instead of growing
+    // forever; fresh bumps also slowly sag into the drift around them
     if (frame % 20 === 0) {
       for (const tg of targets) {
         const hs = tg.pile.h
-        for (let i = 0; i < hs.length; i++) if (hs[i] > 0) hs[i] = Math.max(0, hs[i] - 0.003)
+        const prev = Float32Array.from(hs)
+        for (let i = 0; i < hs.length; i++) {
+          const l = prev[i - 1] ?? prev[i]
+          const r = prev[i + 1] ?? prev[i]
+          const sag = 0.06 * (l + r - 2 * prev[i])
+          hs[i] = Math.max(0, prev[i] + sag - prev[i] * MELT - 0.0015)
+        }
       }
     }
 
@@ -295,7 +306,9 @@ export function startSnow(canvas: HTMLCanvasElement): () => void {
           if (f.x < rect.left || f.x > rect.right) continue
           const surf = surfaceAt(tg, f.x)
           if (prevY < surf && f.y >= surf) {
-            land(tg.pile, f.x - rect.left, 4.5 + f.r * 1.3)
+            land(tg.pile, f.x - rect.left, 4.4 + f.r * 1.6)
+            // the flake rests on top for a moment before it blends in
+            if (resting.length < 90) resting.push({ el: tg.el, x: f.x - rect.left, flake: f, born: t })
             flakes[n] = makeFlake(false)
             break
           }
@@ -322,6 +335,20 @@ export function startSnow(canvas: HTMLCanvasElement): () => void {
     ctx.globalAlpha = 1
 
     for (const tg of targets) drawPile(tg)
+
+    // flakes that just landed: sit on the drift, then melt into it
+    for (let i = resting.length - 1; i >= 0; i--) {
+      const rs = resting[i]
+      const age = t - rs.born
+      const tg = targets.find((x) => x.el === rs.el)
+      if (!tg || age > REST) { resting.splice(i, 1); continue }
+      const y = surfaceAt(tg, tg.rect.left + rs.x)
+      const f = rs.flake
+      const size = Math.max(1.6, f.r * 0.9)
+      ctx.globalAlpha = Math.min(1, f.alpha + 0.25) * (1 - age / REST)
+      ctx.drawImage(f.sprite, tg.rect.left + rs.x - size, y - size * 0.8, size * 2, size * 2)
+    }
+    ctx.globalAlpha = 1
     raf = requestAnimationFrame(tick)
   }
   raf = requestAnimationFrame(tick)
@@ -340,132 +367,124 @@ export function startSnow(canvas: HTMLCanvasElement): () => void {
 }
 
 /**
- * Frosted window: ice ferns creeping in from the edges and corners, drawn
- * once per size onto a fixed canvas above the page. The middle stays clear.
+ * Frosted window: soft frost fog on the glass at the screen's rim — thickest
+ * in the corners and along the bottom (where frost gathers on a pane), fine
+ * crystalline grain fading towards the clear middle. Drawn once per size.
  */
 export function startFrost(canvas: HTMLCanvasElement, animate: boolean): () => void {
   const ctx = canvas.getContext('2d')
   if (!ctx) return () => {}
-  let raf = 0
   let timer = 0
 
-  type Seg = { x1: number; y1: number; x2: number; y2: number; d: number; wdt: number; a: number }
-
-  const build = (w: number, h: number): Seg[] => {
-    const segs: Seg[] = []
-    const reach = Math.min(w, h)
-    // deterministic per size, so a resize redraws the same pattern
-    let s = Math.round(w * 7 + h * 13)
-    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647)
-
-    // ice fern: a nearly straight stem with short fronds alternating along
-    // it at ~55°, each frond feathered again — the way frost grows on glass
-    const fern = (x: number, y: number, ang: number, len: number, depth: number, d0: number) => {
-      let cx = x
-      let cy = y
-      let a = ang
-      const step = depth === 0 ? 4 : 3
-      const steps = Math.max(2, Math.round(len / step))
-      for (let k = 0; k < steps; k++) {
-        a += (rnd() - 0.5) * 0.12
-        const nx = cx + Math.cos(a) * step
-        const ny = cy + Math.sin(a) * step
-        const d = d0 + k * step
-        const fade = 1 - (k / steps) * 0.6
-        segs.push({
-          x1: cx, y1: cy, x2: nx, y2: ny, d,
-          wdt: [1.1, 0.75, 0.5][depth] ?? 0.5,
-          a: ([0.26, 0.2, 0.15][depth] ?? 0.12) * fade,
-        })
-        if (depth < 2 && k > 0 && k % (depth === 0 ? 1 : 2) === 0) {
-          const side = k % (depth === 0 ? 2 : 4) < (depth === 0 ? 1 : 2) ? 1 : -1
-          const rest = 1 - k / steps
-          fern(nx, ny, a + side * (0.85 + rnd() * 0.25), len * (depth === 0 ? 0.3 : 0.45) * (0.35 + rest * 0.65), depth + 1, d)
-        }
-        cx = nx
-        cy = ny
-      }
-    }
-
-    const corner = reach * 0.17
-    const edge = reach * 0.045
-    // corners: a fan of big fronds
-    const corners: [number, number, number][] = [
-      [0, 0, Math.PI / 4], [w, 0, (3 * Math.PI) / 4], [0, h, -Math.PI / 4], [w, h, (-3 * Math.PI) / 4],
-    ]
-    // corners: fronds rooted along both edges near the corner, leaning
-    // inward, so the frost thickens into the corner without a single hub
-    for (const [x, y, base] of corners) {
-      const sx = x === 0 ? 1 : -1
-      const sy = y === 0 ? 1 : -1
-      for (let i = 0; i < 12; i++) {
-        const along = Math.pow(rnd(), 1.4) * corner * 0.9
-        const onTop = i % 2 === 0
-        const ox = onTop ? x + sx * along : x
-        const oy = onTop ? y : y + sy * along
-        const len = corner * (0.35 + rnd() * 0.5) * (1 - (along / corner) * 0.55)
-        fern(ox, oy, base + (rnd() - 0.5) * 1.1, len, 0, along * 0.5)
-      }
-    }
-    // edges: smaller fronds every so often
-    const along = (len: number, fn: (p: number) => void) => {
-      for (let p = 30 + rnd() * 40; p < len - 30; p += 38 + rnd() * 50) fn(p)
-    }
-    along(w, (p) => fern(p, 0, Math.PI / 2 + (rnd() - 0.5) * 1.1, edge * (0.5 + rnd()), 1, 0))
-    along(w, (p) => fern(p, h, -Math.PI / 2 + (rnd() - 0.5) * 1.1, edge * (0.5 + rnd()), 1, 0))
-    along(h, (p) => fern(0, p, (rnd() - 0.5) * 1.1, edge * (0.5 + rnd()), 1, 0))
-    along(h, (p) => fern(w, p, Math.PI + (rnd() - 0.5) * 1.1, edge * (0.5 + rnd()), 1, 0))
-    return segs
-  }
-
   const draw = () => {
-    cancelAnimationFrame(raf)
     const w = window.innerWidth
     const h = window.innerHeight
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     canvas.width = Math.round(w * dpr)
     canvas.height = Math.round(h * dpr)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const segs = build(w, h)
-    const maxD = segs.reduce((m, sg) => Math.max(m, sg.d), 1)
-    ctx.lineCap = 'round'
-    ctx.shadowColor = 'rgba(225,238,255,0.8)'
-    ctx.shadowBlur = 2
+    ctx.clearRect(0, 0, w, h)
 
-    const paint = (upTo: number, from: number) => {
-      for (const sg of segs) {
-        if (sg.d < from || sg.d >= upTo) continue
-        ctx.strokeStyle = `rgba(240,247,255,${sg.a})`
-        ctx.lineWidth = sg.wdt
-        ctx.beginPath()
-        ctx.moveTo(sg.x1, sg.y1)
-        ctx.lineTo(sg.x2, sg.y2)
-        ctx.stroke()
+    const v = Math.min(w, h)
+    const side = v * 0.06 // fog depth along the sides and top
+    const bottom = v * 0.1 // frost gathers deeper at the bottom
+    const cornerR = v * 0.26
+
+    // deterministic per size, so a resize redraws the same frost
+    let seed = Math.round(w * 7 + h * 13) || 1
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+
+    /** 0…1: how frosted the glass is at (x, y). */
+    const frostAt = (x: number, y: number) => {
+      const l = Math.max(0, 1 - x / side)
+      const r = Math.max(0, 1 - (w - x) / side)
+      const t = Math.max(0, 1 - y / side)
+      const b = Math.max(0, 1 - (h - y) / bottom)
+      let c = 0
+      for (const [cx, cy] of [[0, 0], [w, 0], [0, h], [w, h]]) {
+        const d = Math.hypot(x - cx, y - cy) / cornerR
+        c = Math.max(c, 1 - d)
       }
+      return Math.min(1, Math.max(l, r, t, b * 1.1, c * 1.15))
     }
 
-    if (!animate) { paint(Infinity, -1); return }
-    // the frost creeps in from the frame over a few seconds
-    const start = performance.now()
-    let done = -1
-    const grow = (now: number) => {
-      const p = Math.min(1, (now - start) / 4500)
-      const upTo = maxD * (1 - Math.pow(1 - p, 2)) + (p >= 1 ? 1 : 0)
-      paint(upTo, done)
-      done = upTo
-      if (p < 1) raf = requestAnimationFrame(grow)
+    // 1. the fog itself: smooth white mist hugging the frame
+    const fog = (x0: number, y0: number, x1: number, y1: number, a: number) => {
+      const g = ctx.createLinearGradient(x0, y0, x1, y1)
+      g.addColorStop(0, `rgba(238,245,255,${a})`)
+      g.addColorStop(0.45, `rgba(238,245,255,${a * 0.35})`)
+      g.addColorStop(1, 'rgba(238,245,255,0)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, w, h)
     }
-    raf = requestAnimationFrame(grow)
+    fog(0, 0, side * 1.6, 0, 0.3)
+    fog(w, 0, w - side * 1.6, 0, 0.3)
+    fog(0, 0, 0, side * 1.6, 0.26)
+    fog(0, h, 0, h - bottom * 1.6, 0.42)
+    for (const [cx, cy] of [[0, 0], [w, 0], [0, h], [w, h]]) {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cornerR)
+      g.addColorStop(0, 'rgba(240,246,255,0.42)')
+      g.addColorStop(0.5, 'rgba(240,246,255,0.12)')
+      g.addColorStop(1, 'rgba(240,246,255,0)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, w, h)
+    }
+
+    // 2. cloudy patches, so the mist isn't a perfectly even band
+    const blob = (x: number, y: number, r: number, a: number) => {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+      g.addColorStop(0, `rgba(245,249,255,${a})`)
+      g.addColorStop(1, 'rgba(245,249,255,0)')
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    const perimeter = 2 * (w + h)
+    for (let i = 0; i < perimeter / 9; i++) {
+      const x = rnd() * w
+      const y = rnd() * h
+      const f = frostAt(x, y)
+      if (f < 0.2 || rnd() > f) continue
+      blob(x, y, 8 + rnd() * 26 * f, 0.05 + 0.1 * f)
+    }
+
+    // 3. a fluffy frost line along the bottom of the pane
+    for (let x = -10; x < w + 10; x += 5 + rnd() * 6) {
+      const lift = bottom * (0.15 + 0.35 * rnd()) * (0.6 + 0.4 * Math.sin(x / 47) ** 2)
+      blob(x, h + 2, lift + 6, 0.32 + rnd() * 0.2)
+    }
+
+    // 4. crystalline grain: fine sparkles of frost, dense at the rim
+    const grains = Math.round(perimeter * 1.8)
+    for (let i = 0; i < grains; i++) {
+      const x = rnd() * w
+      const y = rnd() * h
+      const f = frostAt(x, y)
+      if (f <= 0 || rnd() > f * f) continue
+      const r = 0.4 + rnd() * (0.6 + 1.4 * f)
+      ctx.fillStyle = `rgba(250,252,255,${0.08 + 0.42 * f * rnd()})`
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fill()
+    }
   }
 
   draw()
+  if (animate) {
+    // the glass fogs up gradually
+    canvas.style.opacity = '0'
+    requestAnimationFrame(() => {
+      canvas.style.transition = 'opacity 4s ease'
+      canvas.style.opacity = ''
+    })
+  }
   const onResize = () => {
     window.clearTimeout(timer)
     timer = window.setTimeout(draw, 200)
   }
   window.addEventListener('resize', onResize)
   return () => {
-    cancelAnimationFrame(raf)
     window.clearTimeout(timer)
     window.removeEventListener('resize', onResize)
   }
